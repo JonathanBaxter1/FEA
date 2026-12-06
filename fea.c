@@ -3,32 +3,27 @@
 #define MAT_SIZE 3
 
 // Solve Matrix
-void solveMatrix(float k[MAT_SIZE][MAT_SIZE], float f[MAT_SIZE], float u[MAT_SIZE])
+void solveMatrix(float a[MAT_SIZE][MAT_SIZE], float b[MAT_SIZE])
 {
-	// F = KU
-
 	size_t i, j, l;
 	float divisor, scale;
 
 	for (i = 0; i < MAT_SIZE; i++) {
 		// Zero
 		for (j = 0; j < i; j++) {
-			scale = k[i][j];
-			for (l = j + 1; l < MAT_SIZE; l++) k[i][l] -= scale*k[j][l];
-			f[i] -= scale*f[j];
+			scale = a[i][j];
+			for (l = j + 1; l < MAT_SIZE; l++) a[i][l] -= scale*a[j][l];
+			b[i] -= scale*b[j];
 		}
 
 		// Divide
-		divisor = k[i][i];
-		for (j = i + 1; j < MAT_SIZE; j++) k[i][j] /= divisor;
-		f[i] /= divisor;
+		divisor = a[i][i];
+		for (j = i + 1; j < MAT_SIZE; j++) a[i][j] /= divisor;
+		b[i] /= divisor;
 	}
 	for (i = MAT_SIZE - 1; i-- > 0;) {
-		for (j = i + 1; j < MAT_SIZE; j++) f[i] -= k[i][j]*f[j];
+		for (j = i + 1; j < MAT_SIZE; j++) b[i] -= a[i][j]*b[j];
 	}
-
-	// Copy f to u
-	for (i = 0; i < MAT_SIZE; i++) u[i] = f[i];
 }
 
 // Show Displacements
@@ -46,12 +41,12 @@ int main()
 		{8.0f, 4.0f, 2.0f},
 	};
 	float f[MAT_SIZE] = {1.0f, 2.0f, 3.0f};
-	float u[MAT_SIZE];
 
 	// Solve
-	solveMatrix(k, f, u);
+	solveMatrix(k, f);
 
 	// Show Results
+	float *u = f;
 	printResults(u);
 
 	return 0;
