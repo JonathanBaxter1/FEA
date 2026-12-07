@@ -1,10 +1,11 @@
 #include <stdio.h>
-#include <stdlib.h>
+#include <stddef.h>
+#include <math.h>
 
 #define NUM_NODES 4
 #define NUM_FORCES 1
 #define NUM_CONSTRAINTS 1
-#define NUM_SPRINGS 5
+#define NUM_BARS 7
 
 // Types
 enum ConstraintType {
@@ -19,9 +20,10 @@ typedef struct {
 	size_t node[NUM_FORCES];
 } Forces;
 typedef struct {
-	double k[NUM_SPRINGS];
-	size_t pos[NUM_SPRINGS][2];
-} Springs;
+	double e[NUM_BARS]; // Young's modulus
+	double a[NUM_BARS]; // Cross-sectional area
+	size_t pos[NUM_BARS][2]; // Nodes
+} Bars;
 
 // Solve Matrix
 void solveMatrix(double a[NUM_NODES][NUM_NODES], double b[NUM_NODES])
@@ -47,24 +49,31 @@ void solveMatrix(double a[NUM_NODES][NUM_NODES], double b[NUM_NODES])
 	}
 }
 
-// Show Displacements
-void printResults(double u[NUM_NODES])
+// Show Results
+void printResults(double u[NUM_NODES], Bars *bars, double nodes[NUM_NODES])
 {
-	for (size_t i = 0; i < NUM_NODES; i++) printf("%f\n", u[i]);
+	printf("Displacement:\n");
+	for (size_t i = 0; i < NUM_NODES; i++) printf("Node %zu: %.4fmm\n", i, u[i]*1000.0);
+	printf("\n\tStress:\t\tStrain:\n");
+	for (size_t i = 0; i < NUM_BARS; i++) {
+		double strain = (u[bars->pos[i][0]] - u[bars->pos[i][1]])/(nodes[bars->pos[i][0]] - nodes[bars->pos[i][1]]);
+		double stress = bars->e[i]*strain;
+		printf("Bar %zu:\t%.2fMPa  \t%.5f\n", i, stress/1e6, strain);
+	}
 }
 
 // Convert forces at nodes to force vector
 void setForces(Forces *forces, Constraints *constraints, double f[NUM_NODES])
 {
-	for (size_t i = 0; i < NUM_NODES; i++) f[i] = 0.0f;
+	for (size_t i = 0; i < NUM_NODES; i++) f[i] = 0.0;
 	for (size_t i = 0; i < NUM_FORCES; i++) f[forces->node[i]] = forces->value[i];
 	for (size_t i = 0; i < NUM_CONSTRAINTS; i++) {
-		if (constraints->type[i] == FIXED) f[constraints->node[i]] = 0.0f;
+		if (constraints->type[i] == FIXED) f[constraints->node[i]] = 0.0;
 	}
 }
 
-// Find the stiffness matrix from spring positions/stiffnesses
-void setStiffnessMatrix(Springs *springs, Constraints *constraints, double k[NUM_NODES][NUM_NODES])
+// Find the stiffness matrix from bar info
+void setStiffnessMatrix(Bars *bars, Constraints *constraints, double nodes[NUM_NODES], double k[NUM_NODES][NUM_NODES])
 {
 	size_t i, j;
 
@@ -72,11 +81,13 @@ void setStiffnessMatrix(Springs *springs, Constraints *constraints, double k[NUM
 	for (i = 0; i < NUM_NODES; i++) for (j = 0; j < NUM_NODES; j++) k[i][j] = 0.0;
 
 	// Setup matrix
-	for (i = 0; i < NUM_SPRINGS; i++) {
-		k[springs->pos[i][0]][springs->pos[i][0]] += springs->k[i];
-		k[springs->pos[i][0]][springs->pos[i][1]] += -springs->k[i];
-		k[springs->pos[i][1]][springs->pos[i][0]] += -springs->k[i];
-		k[springs->pos[i][1]][springs->pos[i][1]] += springs->k[i];
+	for (i = 0; i < NUM_BARS; i++) {
+		double length = fabs(nodes[bars->pos[i][0]] - nodes[bars->pos[i][1]]);
+		double barK = bars->e[i]*bars->a[i]/length;
+		k[bars->pos[i][0]][bars->pos[i][0]] += barK;
+		k[bars->pos[i][0]][bars->pos[i][1]] += -barK;
+		k[bars->pos[i][1]][bars->pos[i][0]] += -barK;
+		k[bars->pos[i][1]][bars->pos[i][1]] += barK;
 	}
 
 	// Add constraints
@@ -95,18 +106,22 @@ void setStiffnessMatrix(Springs *springs, Constraints *constraints, double k[NUM
 int main()
 {
 	// Setup values
-	Springs springs = {
+	double nodes[NUM_NODES] = {0.0, 0.1, 0.2, 0.3};
+	Bars bars = {
 		.pos = {
+			{0, 1},
+			{0, 1},
 			{0, 1},
 			{1, 2},
 			{1, 2},
-			{1, 3},
-			{2, 3}
+			{2, 3},
+			{0, 3},
 		},
-		.k = {100.0, 200.0, 300.0, 400.0, 500.0}
+		.a = {0.0001, 0.0001, 0.0001, 0.0002, 0.0002, 0.005, 0.000001},
+		.e = {200e9, 200e9, 200e9, 200e9, 200e9, 200e9, 200e9}
 	};
 	Forces forces = {
-		.value = {10.0},
+		.value = {10000.0},
 		.node = {3}
 	};
 	Constraints constraints = {
@@ -118,14 +133,14 @@ int main()
 	double k[NUM_NODES][NUM_NODES];
 	double f[NUM_NODES];
 	setForces(&forces, &constraints, f);
-	setStiffnessMatrix(&springs, &constraints, k);
+	setStiffnessMatrix(&bars, &constraints, nodes, k);
 
 	// Solve
 	solveMatrix(k, f);
 	double *u = f;
 
 	// Show Results
-	printResults(u);
+	printResults(u, &bars, nodes);
 
 	return 0;
 }
