@@ -1,103 +1,108 @@
 #include <stdio.h>
-#include <stddef.h>
+#include <stdlib.h>
 #include <math.h>
-
-#define NUM_NODES 4
-#define NUM_FORCES 1
-#define NUM_CONSTRAINTS 1
-#define NUM_BARS 7
 
 // Types
 enum ConstraintType {
 	FIXED
 };
 typedef struct {
-	enum ConstraintType type[NUM_CONSTRAINTS];
-	size_t node[NUM_CONSTRAINTS];
+	double *dis;
+	size_t num;
+} Nodes;
+typedef struct {
+	enum ConstraintType *type;
+	size_t *node;
+	size_t num;
 } Constraints;
 typedef struct {
-	double value[NUM_FORCES];
-	size_t node[NUM_FORCES];
+	double *value;
+	size_t *node;
+	size_t num;
 } Forces;
 typedef struct {
-	double e[NUM_BARS]; // Young's modulus
-	double a[NUM_BARS]; // Cross-sectional area
-	size_t pos[NUM_BARS][2]; // Nodes
+	double *e; // Young's modulus
+	double *a; // Cross-sectional area
+	size_t *node1; // Start Nodes
+	size_t *node2; // End Nodes
+	size_t num;
 } Bars;
 
 // Solve Matrix
-void solveMatrix(double a[NUM_NODES][NUM_NODES], double b[NUM_NODES])
+void solveMatrix(double *a, double *b, Nodes *nodes)
 {
+	size_t n = nodes->num;
 	size_t i, j, l;
 	double divisor, scale;
 
-	for (i = 0; i < NUM_NODES; i++) {
+	for (i = 0; i < n; i++) {
 		// Zero
 		for (j = 0; j < i; j++) {
-			scale = a[i][j];
-			for (l = j + 1; l < NUM_NODES; l++) a[i][l] -= scale*a[j][l];
+			scale = a[i*n + j];
+			for (l = j + 1; l < n; l++) a[i*n + l] -= scale*a[j*n + l];
 			b[i] -= scale*b[j];
 		}
 
 		// Divide
-		divisor = a[i][i];
-		for (j = i + 1; j < NUM_NODES; j++) a[i][j] /= divisor;
+		divisor = a[i*n + i];
+		for (j = i + 1; j < n; j++) a[i*n + j] /= divisor;
 		b[i] /= divisor;
 	}
-	for (i = NUM_NODES - 1; i-- > 0;) {
-		for (j = i + 1; j < NUM_NODES; j++) b[i] -= a[i][j]*b[j];
+	for (i = n - 1; i-- > 0;) {
+		for (j = i + 1; j < n; j++) b[i] -= a[i*n + j]*b[j];
 	}
 }
 
 // Show Results
-void printResults(double u[NUM_NODES], Bars *bars, double nodes[NUM_NODES])
+void printResults(double *u, Bars *bars, Nodes *nodes)
 {
 	printf("Displacement:\n");
-	for (size_t i = 0; i < NUM_NODES; i++) printf("Node %zu: %.4fmm\n", i, u[i]*1000.0);
+	for (size_t i = 0; i < nodes->num; i++) printf("Node %zu: %.4fmm\n", i, u[i]*1000.0);
 	printf("\n\tStress:\t\tStrain:\n");
-	for (size_t i = 0; i < NUM_BARS; i++) {
-		double strain = (u[bars->pos[i][0]] - u[bars->pos[i][1]])/(nodes[bars->pos[i][0]] - nodes[bars->pos[i][1]]);
+	for (size_t i = 0; i < bars->num; i++) {
+		double strain = (u[bars->node1[i]] - u[bars->node2[i]])/(nodes->dis[bars->node1[i]] - nodes->dis[bars->node2[i]]);
 		double stress = bars->e[i]*strain;
 		printf("Bar %zu:\t%.2fMPa  \t%.5f\n", i, stress/1e6, strain);
 	}
 }
 
 // Convert forces at nodes to force vector
-void setForces(Forces *forces, Constraints *constraints, double f[NUM_NODES])
+void setForces(Forces *forces, Constraints *constraints, double *f, Nodes *nodes)
 {
-	for (size_t i = 0; i < NUM_NODES; i++) f[i] = 0.0;
-	for (size_t i = 0; i < NUM_FORCES; i++) f[forces->node[i]] = forces->value[i];
-	for (size_t i = 0; i < NUM_CONSTRAINTS; i++) {
+	for (size_t i = 0; i < nodes->num; i++) f[i] = 0.0;
+	for (size_t i = 0; i < forces->num; i++) f[forces->node[i]] = forces->value[i];
+	for (size_t i = 0; i < constraints->num; i++) {
 		if (constraints->type[i] == FIXED) f[constraints->node[i]] = 0.0;
 	}
 }
 
 // Find the stiffness matrix from bar info
-void setStiffnessMatrix(Bars *bars, Constraints *constraints, double nodes[NUM_NODES], double k[NUM_NODES][NUM_NODES])
+void setStiffnessMatrix(Bars *bars, Constraints *constraints, Nodes *nodes, double *k)
 {
+	size_t n = nodes->num;
 	size_t i, j;
 
 	// Set matrix to all zeros
-	for (i = 0; i < NUM_NODES; i++) for (j = 0; j < NUM_NODES; j++) k[i][j] = 0.0;
+	for (i = 0; i < n; i++) for (j = 0; j < n; j++) k[i*n + j] = 0.0;
 
 	// Setup matrix
-	for (i = 0; i < NUM_BARS; i++) {
-		double length = fabs(nodes[bars->pos[i][0]] - nodes[bars->pos[i][1]]);
+	for (i = 0; i < bars->num; i++) {
+		double length = fabs(nodes->dis[bars->node1[i]] - nodes->dis[bars->node2[i]]);
 		double barK = bars->e[i]*bars->a[i]/length;
-		k[bars->pos[i][0]][bars->pos[i][0]] += barK;
-		k[bars->pos[i][0]][bars->pos[i][1]] += -barK;
-		k[bars->pos[i][1]][bars->pos[i][0]] += -barK;
-		k[bars->pos[i][1]][bars->pos[i][1]] += barK;
+		k[bars->node1[i]*n + bars->node1[i]] += barK;
+		k[bars->node1[i]*n + bars->node2[i]] += -barK;
+		k[bars->node2[i]*n + bars->node1[i]] += -barK;
+		k[bars->node2[i]*n + bars->node2[i]] += barK;
 	}
 
 	// Add constraints
-	for (i = 0; i < NUM_CONSTRAINTS; i++) {
+	for (i = 0; i < constraints->num; i++) {
 		if (constraints->type[i] == FIXED) {
-			for (j = 0; j < NUM_NODES; j++) {
-				k[j][constraints->node[i]] = 0.0;
-				k[constraints->node[i]][j] = 0.0;
+			for (j = 0; j < n; j++) {
+				k[j*n + constraints->node[i]] = 0.0;
+				k[constraints->node[i]*n + j] = 0.0;
 			}
-			k[constraints->node[i]][constraints->node[i]] = 1.0;
+			k[constraints->node[i]*n + constraints->node[i]] = 1.0;
 		}
 	}
 }
@@ -106,41 +111,73 @@ void setStiffnessMatrix(Bars *bars, Constraints *constraints, double nodes[NUM_N
 int main()
 {
 	// Setup values
-	double nodes[NUM_NODES] = {0.0, 0.1, 0.2, 0.3};
+	Nodes nodes = {
+		.dis = malloc(4*sizeof(double)),
+		.num = 4
+	};
+	nodes.dis[0] = 0.0;
+	nodes.dis[1] = 0.1;
+	nodes.dis[2] = 0.2;
+	nodes.dis[3] = 0.3;
 	Bars bars = {
-		.pos = {
-			{0, 1},
-			{0, 1},
-			{0, 1},
-			{1, 2},
-			{1, 2},
-			{2, 3},
-			{0, 3},
-		},
-		.a = {0.0001, 0.0001, 0.0001, 0.0002, 0.0002, 0.005, 0.000001},
-		.e = {200e9, 200e9, 200e9, 200e9, 200e9, 200e9, 200e9}
+		.node1 = malloc(7*sizeof(size_t)),
+		.node2 = malloc(7*sizeof(size_t)),
+		.a = malloc(7*sizeof(double)),
+		.e = malloc(7*sizeof(double)),
+		.num = 7
 	};
+	bars.node1[0] = 0; bars.node2[0] = 1;
+	bars.node1[1] = 0; bars.node2[1] = 1;
+	bars.node1[2] = 0; bars.node2[2] = 1;
+	bars.node1[3] = 1; bars.node2[3] = 2;
+	bars.node1[4] = 1; bars.node2[4] = 2;
+	bars.node1[5] = 2; bars.node2[5] = 3;
+	bars.node1[6] = 0; bars.node2[6] = 3;
+	bars.a[0] = bars.a[1] = bars.a[2] = 0.0001;
+	bars.a[3] = bars.a[4] = 0.0002;
+	bars.a[5] = 0.005;
+	bars.a[6] = 0.000001;
+	for(size_t i = 0; i < 7; i++) bars.e[i] = 200e9;
 	Forces forces = {
-		.value = {10000.0},
-		.node = {3}
+		.value = malloc(1*sizeof(double)),
+		.node = malloc(1*sizeof(size_t)),
+		.num = 1
 	};
+	forces.value[0] = 10000.0;
+	forces.node[0] = 3;
 	Constraints constraints = {
-		.type = {FIXED},
-		.node = {0}
+		.type = malloc(1*sizeof(*constraints.type)),
+		.node = malloc(1*sizeof(size_t)),
+		.num = 1
 	};
+	constraints.type[0] = FIXED;
+	constraints.node[0] = 0;
 
 	// Set stiffness matrix and force vector
-	double k[NUM_NODES][NUM_NODES];
-	double f[NUM_NODES];
-	setForces(&forces, &constraints, f);
-	setStiffnessMatrix(&bars, &constraints, nodes, k);
+	double *k = malloc(sizeof(double)*nodes.num*nodes.num);
+	double *f = malloc(sizeof(double)*nodes.num);
+	setForces(&forces, &constraints, f, &nodes);
+	setStiffnessMatrix(&bars, &constraints, &nodes, k);
 
 	// Solve
-	solveMatrix(k, f);
+	solveMatrix(k, f, &nodes);
 	double *u = f;
 
 	// Show Results
-	printResults(u, &bars, nodes);
+	printResults(u, &bars, &nodes);
+
+	// free all mallocs
+	free(nodes.dis);
+	free(bars.node1);
+	free(bars.node2);
+	free(bars.a);
+	free(bars.e);
+	free(forces.value);
+	free(forces.node);
+	free(constraints.type);
+	free(constraints.node);
+	free(k);
+	free(f);
 
 	return 0;
 }
